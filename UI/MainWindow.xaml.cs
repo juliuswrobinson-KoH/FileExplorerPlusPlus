@@ -126,7 +126,7 @@ public sealed partial class MainWindow : Window
     private string CurrentPath => _leftActive ? _leftTabs[_leftTabIndex] : _rightTabs[_rightTabIndex];
     private ListView ActiveList => _leftActive ? LeftList : RightList;
     private ObservableCollection<ExplorerEntry> ActiveEntries => _leftActive ? _leftEntries : _rightEntries;
-    private StackPanel ActiveTabs => _leftActive ? LeftTabs : RightTabs;
+    private Panel ActiveTabs => _leftActive ? LeftTabs : RightTabs;
     private int ActiveViewIndex => GetViewIndex(_leftActive);
     private double ActiveIconSize => GetIconSize(_leftActive);
     private int GetViewIndex(bool left) =>
@@ -202,8 +202,8 @@ public sealed partial class MainWindow : Window
             : [new ExplorerTabState { Path = initialFolder }];
         var rightTabStates = GetRestorableTabStates(
             _settings.Session.RightTabs, _settings.Session.RightTabPaths, documentsFolder);
-        _leftTabs.AddRange(leftTabStates.Select(state => state.Path));
-        _rightTabs.AddRange(rightTabStates.Select(state => state.Path));
+        _leftTabs.AddRange(leftTabStates.Select(state => FileSystemService.NormalizeLocation(state.Path)));
+        _rightTabs.AddRange(rightTabStates.Select(state => FileSystemService.NormalizeLocation(state.Path)));
         _leftTabIndex = initialFolder is null
             ? Math.Clamp(_settings.Session.LeftSelectedTab, 0, _leftTabs.Count - 1)
             : 0;
@@ -489,22 +489,43 @@ public sealed partial class MainWindow : Window
         if (_computerRoot is null)
             return;
 
-        var drives = DriveInfo.GetDrives().OrderBy(drive => drive.Name, StringComparer.OrdinalIgnoreCase).ToArray();
-        var drivePaths = drives.Select(drive => drive.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var currentDrivePaths = _computerRoot.Children
-            .Select(node => node.Content is TreeItem item ? item.Path : "")
-            .Where(drivePaths.Contains)
+        var drivesByName = DriveInfo.GetDrives().ToDictionary(
+            drive => drive.Name,
+            drive => (Name: drive.Name, Path: drive.Name),
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var mapping in PhysicalDriveService.GetMappedNetworkDrives())
+        {
+            var path = string.IsNullOrWhiteSpace(mapping.RemotePath)
+                ? mapping.DrivePath
+                : mapping.RemotePath;
+            drivesByName[mapping.DrivePath] = (mapping.DrivePath, path);
+        }
+
+        var drives = drivesByName.Values.OrderBy(drive => drive.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        var driveNames = drivesByName.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var currentDrives = _computerRoot.Children
+            .Select(node => node.Content is TreeItem item
+                ? (Name: item.Name, Path: item.Path)
+                : (Name: "", Path: ""))
+            .Where(drive => driveNames.Contains(drive.Name))
             .ToArray();
-        if (drives.Select(drive => drive.Name).SequenceEqual(currentDrivePaths, StringComparer.OrdinalIgnoreCase))
+        var drivesUnchanged = drives.Length == currentDrives.Length;
+        for (var index = 0; drivesUnchanged && index < drives.Length; index++)
+        {
+            drivesUnchanged =
+                string.Equals(drives[index].Name, currentDrives[index].Name, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(drives[index].Path, currentDrives[index].Path, StringComparison.OrdinalIgnoreCase);
+        }
+        if (drivesUnchanged)
             return;
 
         var additionalNodes = _computerRoot.Children
-            .Where(node => node.Content is not TreeItem item || !drivePaths.Contains(item.Path))
+            .Where(node => node.Content is not TreeItem item || !driveNames.Contains(item.Name))
             .ToArray();
         _computerRoot.Children.Clear();
         foreach (var drive in drives)
         {
-            var item = new TreeItem(drive.Name, drive.Name, false, true, "\uE7F4")
+            var item = new TreeItem(drive.Name, drive.Path, false, true, "\uE7F4")
             {
                 FileIconSize = _settings.FileIconSize
             };
@@ -1001,7 +1022,11 @@ public sealed partial class MainWindow : Window
         if (RecycleBinService.IsPath(path))
             return true;
         if (!FileSystemService.IsArchivePath(path))
-            return Directory.Exists(path);
+        {
+            var resolvedPath = PhysicalDriveService.ResolveMappedDrivePath(path);
+            return Directory.Exists(resolvedPath) ||
+                !string.Equals(resolvedPath, path, StringComparison.OrdinalIgnoreCase);
+        }
 
         try
         {
@@ -1016,7 +1041,7 @@ public sealed partial class MainWindow : Window
 
     private void ScheduleSessionSave()
     {
-        if (!_sessionPersistenceEnabled || _sessionSaveTimer is null)
+        if (!_sessionPersistenceEnabled || _sessionSaveTimer is null || _settingsWindow is not null)
             return;
         _sessionSaveTimer.Stop();
         _sessionSaveTimer.Start();
@@ -1090,7 +1115,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void RenderTabs(bool left, StackPanel container)
+    private void RenderTabs(bool left, Panel container)
     {
         container.Children.Clear();
         var tabs = left ? _leftTabs : _rightTabs;
@@ -1104,13 +1129,21 @@ public sealed partial class MainWindow : Window
             var tabHeader = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 1 };
             var button = new Button
             {
-                Content = label,
+                Content = new TextBlock
+                {
+                    Text = label,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = TextWrapping.NoWrap
+                },
                 Tag = tabIndex,
+                MinWidth = 0,
+                MaxWidth = Math.Max(0, _settings.TabWidth - 24),
                 Padding = new Thickness(8, 3, 5, 3),
                 Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
                 AllowDrop = true
             };
             var tabPath = tabs[index];
+            ToolTipService.SetToolTip(button, tabPath);
             button.DragOver += (_, args) => Tab_DragOver(tabPath, args);
             button.Drop += async (_, args) => await Tab_DropAsync(tabPath, args);
             var close = new Button
@@ -1181,6 +1214,7 @@ public sealed partial class MainWindow : Window
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(4),
                 Padding = new Thickness(2, 1, 2, 1),
+                MaxWidth = _settings.TabWidth,
                 Child = tabHeader
             });
         }
@@ -1233,7 +1267,7 @@ public sealed partial class MainWindow : Window
     }
 
     private void TabButton_PointerMoved(
-        bool left, int tabIndex, StackPanel container, Button button, PointerRoutedEventArgs args)
+        bool left, int tabIndex, Panel container, Button button, PointerRoutedEventArgs args)
     {
         var point = args.GetCurrentPoint(button);
         if (!point.Properties.IsLeftButtonPressed)
@@ -1247,26 +1281,45 @@ public sealed partial class MainWindow : Window
         var currentIndex = _tabDragIndex;
         var targetPoint = args.GetCurrentPoint(container).Position;
         var targetIndex = -1;
+        var nearestIndex = -1;
+        var nearestDistance = double.PositiveInfinity;
+        var nearestAfter = false;
         for (var index = 0; index < container.Children.Count - 1; index++)
         {
             if (container.Children[index] is not FrameworkElement child)
                 continue;
             var origin = child.TransformToVisual(container).TransformPoint(new Windows.Foundation.Point(0, 0));
-            if (targetPoint.X < origin.X + child.ActualWidth / 2)
+            var centerX = origin.X + child.ActualWidth / 2;
+            var centerY = origin.Y + child.ActualHeight / 2;
+            if (targetPoint.X >= origin.X && targetPoint.X <= origin.X + child.ActualWidth &&
+                targetPoint.Y >= origin.Y && targetPoint.Y <= origin.Y + child.ActualHeight)
             {
-                targetIndex = index;
+                targetIndex = index + (targetPoint.X >= centerX ? 1 : 0);
                 break;
+            }
+
+            var distanceX = targetPoint.X - centerX;
+            var distanceY = targetPoint.Y - centerY;
+            var distance = distanceX * distanceX + distanceY * distanceY;
+            if (distance < nearestDistance)
+            {
+                nearestDistance = distance;
+                nearestIndex = index;
+                nearestAfter = targetPoint.X >= centerX;
             }
         }
         if (targetIndex < 0)
-            targetIndex = (left ? _leftTabs : _rightTabs).Count - 1;
+            targetIndex = nearestIndex < 0
+                ? (left ? _leftTabs : _rightTabs).Count - 1
+                : nearestIndex + (nearestAfter ? 1 : 0);
+        targetIndex = Math.Min(targetIndex, (left ? _leftTabs : _rightTabs).Count - 1);
         if (targetIndex == currentIndex)
             return;
         MoveTab(left, currentIndex, targetIndex);
         _tabDragIndex = targetIndex;
     }
 
-    private void FinishTabDrag(bool left, StackPanel container)
+    private void FinishTabDrag(bool left, Panel container)
     {
         if (!_tabDragStarted || _tabDragLeft != left)
             return;
@@ -2333,12 +2386,9 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var fontFamilyInput = new ComboBox
-        {
-            Header = "Font face",
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            MaxDropDownHeight = 360
-        };
+        var settingsWindow = new SettingsWindow();
+        var settingsRoot = settingsWindow.SettingsRoot;
+        var fontFamilyInput = settingsWindow.FontFamilyInput;
         foreach (var family in fontFamilies)
         {
             fontFamilyInput.Items.Add(new ComboBoxItem
@@ -2370,79 +2420,47 @@ public sealed partial class MainWindow : Window
             .OfType<ComboBoxItem>()
             .FirstOrDefault(item => string.Equals(item.Tag as string, selectedFont, StringComparison.OrdinalIgnoreCase));
 
-        Grid settingsRoot = null!;
         var settingsSaved = false;
-        var showingTextCategory = true;
-        var showingBackgroundCategory = false;
-        var showingDesktopCategory = false;
+        var settingsPreviewApplied = false;
+        var selectedCategory = "Text";
+        var initialSettings = new ExplorerSettings
+        {
+            ItemFontFamily = _settings.ItemFontFamily,
+            ItemFontSize = _settings.ItemFontSize,
+            FileIconSize = _settings.FileIconSize,
+            TabWidth = _settings.TabWidth,
+            ItemFontColor = _settings.ItemFontColor,
+            UseAcrylicBackground = _settings.UseAcrylicBackground,
+            BackgroundTintColor = _settings.BackgroundTintColor,
+            BackgroundTintOpacity = _settings.BackgroundTintOpacity,
+            BackgroundLuminosityOpacity = _settings.BackgroundLuminosityOpacity,
+            BackgroundFallbackColor = _settings.BackgroundFallbackColor,
+            DesktopBackgroundDoubleClickLauncherEnabled = _settings.DesktopBackgroundDoubleClickLauncherEnabled
+        };
         var selectedFontColor = ParseFontColor(_settings.ItemFontColor);
         var selectedBackgroundTint = ParseFontColor(_settings.BackgroundTintColor);
         var selectedFallbackColor = ParseFontColor(_settings.BackgroundFallbackColor);
         var useAcrylicBackground = _settings.UseAcrylicBackground;
-        var fontSizeInput = new NumberBox
-        {
-            Header = "Font size",
-            Value = _settings.ItemFontSize,
-            Minimum = 6,
-            Maximum = 48,
-            SmallChange = 1,
-            LargeChange = 2,
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
-            Width = 150
-        };
-        var fileIconSizeInput = new NumberBox
-        {
-            Header = "File and folder icon size",
-            Value = _settings.FileIconSize,
-            Minimum = 8,
-            Maximum = 64,
-            SmallChange = 1,
-            LargeChange = 4,
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
-            Width = 190
-        };
-        var previewText = new TextBlock
-        {
-            Text = "Aa Bb Cc 0123 4567 89 !@#$%^&*()_+-=[]{}",
-            FontFamily = new FontFamily(selectedFont ?? "Segoe UI"),
-            FontSize = fontSizeInput.Value,
-            Foreground = new SolidColorBrush(selectedFontColor),
-            TextWrapping = TextWrapping.Wrap,
-            TextAlignment = TextAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        var preview = new Border
-        {
-            Padding = new Thickness(20),
-            MinHeight = 104,
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 31, 35, 42)),
-            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 76, 86, 100)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(4),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = previewText
-        };
-
-        var tintOpacitySlider = new Slider
-        {
-            Minimum = 0,
-            Maximum = 1,
-            StepFrequency = 0.05,
-            Value = _settings.BackgroundTintOpacity,
-            HorizontalAlignment = HorizontalAlignment.Stretch
-        };
-        var luminosityOpacitySlider = new Slider
-        {
-            Minimum = 0,
-            Maximum = 1,
-            StepFrequency = 0.05,
-            Value = _settings.BackgroundLuminosityOpacity,
-            HorizontalAlignment = HorizontalAlignment.Stretch
-        };
-        var tintOpacityLabel = new TextBlock();
-        var luminosityOpacityLabel = new TextBlock();
+        var fontSizeInput = settingsWindow.FontSizeInput;
+        var fileIconSizeInput = settingsWindow.FileIconSizeInput;
+        var tabWidthInput = settingsWindow.TabWidthInput;
+        fontSizeInput.Value = _settings.ItemFontSize;
+        fileIconSizeInput.Value = _settings.FileIconSize;
+        tabWidthInput.Minimum = ExplorerSettings.MinimumTabWidth;
+        tabWidthInput.Maximum = ExplorerSettings.MaximumTabWidth;
+        tabWidthInput.Value = _settings.TabWidth;
+        var previewText = settingsWindow.PreviewText;
+        previewText.FontFamily = new FontFamily(selectedFont ?? "Segoe UI");
+        previewText.FontSize = fontSizeInput.Value;
+        previewText.Foreground = new SolidColorBrush(selectedFontColor);
+        settingsWindow.FontCatalogNote.Text =
+            $"Place .ttf, .otf, or .ttc files in: {FontCatalogService.FontDirectory}";
+        var tintOpacitySlider = settingsWindow.TintOpacitySlider;
+        var luminosityOpacitySlider = settingsWindow.LuminosityOpacitySlider;
+        tintOpacitySlider.Value = _settings.BackgroundTintOpacity;
+        luminosityOpacitySlider.Value = _settings.BackgroundLuminosityOpacity;
+        var tintOpacityLabel = settingsWindow.TintOpacityLabel;
+        var luminosityOpacityLabel = settingsWindow.LuminosityOpacityLabel;
         void UpdateBackgroundSliderLabels()
         {
             tintOpacityLabel.Text = $"Tint opacity: {tintOpacitySlider.Value:P0}";
@@ -2450,6 +2468,13 @@ public sealed partial class MainWindow : Window
         }
         UpdateBackgroundSliderLabels();
         bool acrylicSupported = DesktopAcrylicController.IsSupported();
+        var acrylicSupportNote = settingsWindow.AcrylicSupportNote;
+        acrylicSupportNote.Text = acrylicSupported
+            ? "Changes preview live. The acrylic blur amount is managed by Windows; tint and luminosity settings control its appearance."
+            : "Acrylic is not supported on this system. The fallback background color is used.";
+        var acrylicToggle = settingsWindow.AcrylicToggle;
+        acrylicToggle.IsChecked = useAcrylicBackground;
+        acrylicToggle.IsEnabled = acrylicSupported;
         void ApplyBackgroundPreview() => ApplyBackgroundMaterial(CreateBackgroundSettings());
         ExplorerSettings CreateBackgroundSettings() => new()
         {
@@ -2459,116 +2484,50 @@ public sealed partial class MainWindow : Window
             BackgroundLuminosityOpacity = luminosityOpacitySlider.Value,
             BackgroundFallbackColor = FormatFontColor(selectedFallbackColor)
         };
-        Button CreateColorButton(string title, Func<Windows.UI.Color> getColor, Action<Windows.UI.Color> setColor)
+        var fontColorButton = settingsWindow.FontColorButton;
+        var fontColorSwatch = settingsWindow.FontColorSwatch;
+        var backgroundTintButton = settingsWindow.BackgroundTintButton;
+        var backgroundTintSwatch = settingsWindow.BackgroundTintSwatch;
+        var fallbackColorButton = settingsWindow.FallbackColorButton;
+        var fallbackColorSwatch = settingsWindow.FallbackColorSwatch;
+        fontColorSwatch.Background = new SolidColorBrush(selectedFontColor);
+        backgroundTintSwatch.Background = new SolidColorBrush(selectedBackgroundTint);
+        fallbackColorSwatch.Background = new SolidColorBrush(selectedFallbackColor);
+        fontColorButton.Click += async (_, _) =>
         {
-            var swatch = new Border
-            {
-                Width = 28,
-                Height = 20,
-                Background = new SolidColorBrush(getColor()),
-                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 120, 128, 140)),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(3),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            var button = new Button
-            {
-                Content = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 8,
-                    Children =
-                    {
-                        swatch,
-                        new TextBlock { Text = "Choose color", VerticalAlignment = VerticalAlignment.Center }
-                    }
-                },
-                HorizontalAlignment = HorizontalAlignment.Stretch
-            };
-            button.Click += async (_, _) =>
-            {
-                var color = await ShowSettingsColorPickerAsync(settingsRoot.XamlRoot, title, getColor());
-                if (color is null)
-                    return;
-                setColor(color.Value);
-                swatch.Background = new SolidColorBrush(color.Value);
-            };
-            return button;
+            var color = await ShowSettingsColorPickerAsync(settingsRoot.XamlRoot, "Font color", selectedFontColor);
+            if (color is null)
+                return;
+            selectedFontColor = color.Value;
+            fontColorSwatch.Background = new SolidColorBrush(color.Value);
+            previewText.Foreground = new SolidColorBrush(color.Value);
+        };
+        backgroundTintButton.Click += async (_, _) =>
+        {
+            var color = await ShowSettingsColorPickerAsync(
+                settingsRoot.XamlRoot, "Acrylic tint color", selectedBackgroundTint);
+            if (color is null)
+                return;
+            selectedBackgroundTint = color.Value;
+            backgroundTintSwatch.Background = new SolidColorBrush(color.Value);
+            ApplyBackgroundPreview();
+        };
+        fallbackColorButton.Click += async (_, _) =>
+        {
+            var color = await ShowSettingsColorPickerAsync(
+                settingsRoot.XamlRoot, "Fallback background color", selectedFallbackColor);
+            if (color is null)
+                return;
+            selectedFallbackColor = color.Value;
+            fallbackColorSwatch.Background = new SolidColorBrush(color.Value);
+            ApplyBackgroundPreview();
+        };
+        void UpdateColorButtonSwatch(Border swatch, Windows.UI.Color color)
+        {
+            swatch.Background = new SolidColorBrush(color);
         }
-        var fontColorButton = CreateColorButton(
-            "Font color",
-            () => selectedFontColor,
-            color =>
-            {
-                selectedFontColor = color;
-                previewText.Foreground = new SolidColorBrush(color);
-            });
-        var backgroundTintButton = CreateColorButton(
-            "Acrylic tint color",
-            () =>
-            {
-                return selectedBackgroundTint;
-            },
-            color =>
-            {
-                selectedBackgroundTint = color;
-                ApplyBackgroundPreview();
-            });
-        var fallbackColorButton = CreateColorButton(
-            "Fallback background color",
-            () => selectedFallbackColor,
-            color =>
-            {
-                selectedFallbackColor = color;
-                ApplyBackgroundPreview();
-            });
-        void UpdateColorButtonSwatch(Button button, Windows.UI.Color color)
-        {
-            if (button.Content is StackPanel content &&
-                content.Children.Count > 0 &&
-                content.Children[0] is Border swatch)
-                swatch.Background = new SolidColorBrush(color);
-        }
-        var acrylicToggle = new CheckBox
-        {
-            Content = "Use Windows acrylic material",
-            IsChecked = useAcrylicBackground,
-            IsEnabled = acrylicSupported
-        };
-        var acrylicSupportNote = new TextBlock
-        {
-            Text = acrylicSupported
-                ? "Changes preview live. The acrylic blur amount is managed by Windows; tint and luminosity settings control its appearance."
-                : "Acrylic is not supported on this system. The fallback background color is used.",
-            TextWrapping = TextWrapping.Wrap,
-            Opacity = 0.75
-        };
-        var backgroundOptions = new StackPanel { Spacing = 12 };
-        var acrylicRow = new Grid { ColumnSpacing = 16 };
-        acrylicRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        acrylicRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var tintColorControl = new StackPanel { Spacing = 4 };
-        tintColorControl.Children.Add(new TextBlock { Text = "Acrylic tint color" });
-        tintColorControl.Children.Add(backgroundTintButton);
-        acrylicRow.Children.Add(tintColorControl);
-        var fallbackColorControl = new StackPanel { Spacing = 4 };
-        fallbackColorControl.Children.Add(new TextBlock { Text = "Fallback background color" });
-        fallbackColorControl.Children.Add(fallbackColorButton);
-        Grid.SetColumn(fallbackColorControl, 1);
-        acrylicRow.Children.Add(fallbackColorControl);
-        backgroundOptions.Children.Add(acrylicToggle);
-        backgroundOptions.Children.Add(acrylicRow);
-        backgroundOptions.Children.Add(tintOpacityLabel);
-        backgroundOptions.Children.Add(tintOpacitySlider);
-        backgroundOptions.Children.Add(luminosityOpacityLabel);
-        backgroundOptions.Children.Add(luminosityOpacitySlider);
-        backgroundOptions.Children.Add(acrylicSupportNote);
-
-        var desktopLaunchToggle = new CheckBox
-        {
-            Content = "Launch ExplorerPlusPlus when the empty desktop background is double-clicked",
-            IsChecked = _settings.DesktopBackgroundDoubleClickLauncherEnabled
-        };
+        var desktopLaunchToggle = settingsWindow.DesktopLaunchToggle;
+        desktopLaunchToggle.IsChecked = _settings.DesktopBackgroundDoubleClickLauncherEnabled;
         void UpdateBackgroundControls()
         {
             backgroundTintButton.IsEnabled = useAcrylicBackground && acrylicSupported;
@@ -2606,237 +2565,87 @@ public sealed partial class MainWindow : Window
         };
         fontSizeInput.ValueChanged += (_, args) => previewText.FontSize = args.NewValue;
 
-        var displayOptions = new StackPanel { Spacing = 10 };
-        var typographyRow = new Grid { ColumnSpacing = 12 };
-        typographyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
-        typographyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        typographyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        typographyRow.Children.Add(fontFamilyInput);
-        Grid.SetColumn(fontSizeInput, 1);
-        typographyRow.Children.Add(fontSizeInput);
-        var colorControl = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Bottom };
-        colorControl.Children.Add(new TextBlock { Text = "Font color" });
-        colorControl.Children.Add(fontColorButton);
-        Grid.SetColumn(colorControl, 2);
-        typographyRow.Children.Add(colorControl);
-        displayOptions.Children.Add(typographyRow);
-        displayOptions.Children.Add(fileIconSizeInput);
-        displayOptions.Children.Add(new TextBlock
-        {
-            Text = "Preview",
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Margin = new Thickness(0, 4, 0, 0)
-        });
-        var previewLayout = new Grid { MinHeight = 132 };
-        previewLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        previewLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
-        previewLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        Grid.SetColumn(preview, 1);
-        previewLayout.Children.Add(preview);
-        displayOptions.Children.Add(previewLayout);
-        displayOptions.Children.Add(new TextBlock
-        {
-            Text = $"Place .ttf, .otf, or .ttc files in: {FontCatalogService.FontDirectory}",
-            TextWrapping = TextWrapping.Wrap,
-            Opacity = 0.75
-        });
-
-        var textCategoryButton = new Button
-        {
-            Content = "Text",
-            HorizontalContentAlignment = HorizontalAlignment.Left,
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 54, 91, 128))
-        };
-        var backgroundCategoryButton = new Button
-        {
-            Content = "Background",
-            HorizontalContentAlignment = HorizontalAlignment.Left,
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 38, 43, 51))
-        };
-        var desktopCategoryButton = new Button
-        {
-            Content = "Desktop",
-            HorizontalContentAlignment = HorizontalAlignment.Left,
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 38, 43, 51))
-        };
-        var categories = new StackPanel
-        {
-            Width = 120,
-            Padding = new Thickness(0, 0, 12, 0),
-            Spacing = 4,
-            Children =
-            {
-                new TextBlock
-                {
-                    Text = "CATEGORIES",
-                    FontSize = 11,
-                    FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-                    Opacity = 0.7,
-                    Margin = new Thickness(8, 8, 0, 8)
-                },
-                textCategoryButton,
-                backgroundCategoryButton,
-                desktopCategoryButton
-            }
-        };
-        var content = new Grid
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch
-        };
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        content.Children.Add(categories);
-        var pageHost = new Grid();
-        Grid.SetColumn(pageHost, 1);
-        content.Children.Add(pageHost);
-        var textPage = new StackPanel
-        {
-            Spacing = 12,
-            Padding = new Thickness(18, 8, 16, 12),
-            HorizontalAlignment = HorizontalAlignment.Stretch
-        };
-        textPage.Children.Add(new TextBlock
-        {
-            Text = "Text",
-            FontSize = 20,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
-        });
-        textPage.Children.Add(new TextBlock
-        {
-            Text = "Customize how file and folder names look in both panes.",
-            TextWrapping = TextWrapping.Wrap,
-            Opacity = 0.75
-        });
-        textPage.Children.Add(displayOptions);
-        var backgroundPage = new StackPanel
-        {
-            Spacing = 12,
-            Padding = new Thickness(18, 8, 16, 12),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Visibility = Visibility.Collapsed
-        };
-        backgroundPage.Children.Add(new TextBlock
-        {
-            Text = "Background",
-            FontSize = 20,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
-        });
-        backgroundPage.Children.Add(new TextBlock
-        {
-            Text = "Customize the main window material. Changes preview live and are saved when you choose Save.",
-            TextWrapping = TextWrapping.Wrap,
-            Opacity = 0.75
-        });
-        backgroundPage.Children.Add(backgroundOptions);
-        var desktopPage = new StackPanel
-        {
-            Spacing = 12,
-            Padding = new Thickness(18, 8, 16, 12),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Visibility = Visibility.Collapsed
-        };
-        desktopPage.Children.Add(new TextBlock
-        {
-            Text = "Desktop",
-            FontSize = 20,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
-        });
-        desktopPage.Children.Add(new TextBlock
-        {
-            Text = "Monitor double-clicks on empty desktop space and start ExplorerPlusPlus. When enabled, the monitor starts automatically when you sign in.",
-            TextWrapping = TextWrapping.Wrap,
-            Opacity = 0.75
-        });
-        desktopPage.Children.Add(desktopLaunchToggle);
-        pageHost.Children.Add(textPage);
-        pageHost.Children.Add(backgroundPage);
-        pageHost.Children.Add(desktopPage);
+        var visualCategoryNode = new TreeViewNode { Content = "Visual", IsExpanded = true };
+        var textCategoryNode = new TreeViewNode { Content = "Text" };
+        var backgroundCategoryNode = new TreeViewNode { Content = "Background" };
+        var uiCategoryNode = new TreeViewNode { Content = "UI" };
+        visualCategoryNode.Children.Add(textCategoryNode);
+        visualCategoryNode.Children.Add(backgroundCategoryNode);
+        visualCategoryNode.Children.Add(uiCategoryNode);
+        var miscCategoryNode = new TreeViewNode { Content = "Misc" };
+        var categories = settingsWindow.Categories;
+        categories.RootNodes.Add(visualCategoryNode);
+        categories.RootNodes.Add(miscCategoryNode);
+        categories.SelectedNode = textCategoryNode;
         void SelectSettingsCategory(string category)
         {
-            showingTextCategory = category == "Text";
-            showingBackgroundCategory = category == "Background";
-            showingDesktopCategory = category == "Desktop";
-            textPage.Visibility = showingTextCategory ? Visibility.Visible : Visibility.Collapsed;
-            backgroundPage.Visibility = showingBackgroundCategory ? Visibility.Visible : Visibility.Collapsed;
-            desktopPage.Visibility = showingDesktopCategory ? Visibility.Visible : Visibility.Collapsed;
-            textCategoryButton.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(
-                255, showingTextCategory ? (byte)54 : (byte)38,
-                showingTextCategory ? (byte)91 : (byte)43, showingTextCategory ? (byte)128 : (byte)51));
-            backgroundCategoryButton.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(
-                255, showingBackgroundCategory ? (byte)54 : (byte)38,
-                showingBackgroundCategory ? (byte)91 : (byte)43,
-                showingBackgroundCategory ? (byte)128 : (byte)51));
-            desktopCategoryButton.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(
-                255, showingDesktopCategory ? (byte)54 : (byte)38,
-                showingDesktopCategory ? (byte)91 : (byte)43,
-                showingDesktopCategory ? (byte)128 : (byte)51));
+            selectedCategory = category;
+            settingsWindow.TextPage.Visibility = category == "Text" ? Visibility.Visible : Visibility.Collapsed;
+            settingsWindow.BackgroundPage.Visibility = category == "Background" ? Visibility.Visible : Visibility.Collapsed;
+            settingsWindow.UiPage.Visibility = category == "UI" ? Visibility.Visible : Visibility.Collapsed;
+            settingsWindow.MiscPage.Visibility = category == "Misc" ? Visibility.Visible : Visibility.Collapsed;
         }
-        textCategoryButton.Click += (_, _) => SelectSettingsCategory("Text");
-        backgroundCategoryButton.Click += (_, _) => SelectSettingsCategory("Background");
-        desktopCategoryButton.Click += (_, _) => SelectSettingsCategory("Desktop");
+        categories.ItemInvoked += (_, eventArgs) =>
+        {
+            var category = eventArgs.InvokedItem switch
+            {
+                TreeViewNode node => node.Content as string,
+                string name => name,
+                _ => null
+            };
+            if (category is "Text" or "Background" or "UI" or "Misc")
+                SelectSettingsCategory(category);
+        };
 
-        var viewport = new ScrollViewer
-        {
-            Content = content,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollMode = ScrollMode.Disabled,
-            VerticalScrollMode = ScrollMode.Auto,
-            ZoomMode = ZoomMode.Disabled
-        };
-        var saveButton = new Button
-        {
-            Content = "Save",
-            MinWidth = 100
-        };
-        var cancelButton = new Button
-        {
-            Content = "Cancel",
-            MinWidth = 100
-        };
-        var resetButton = new Button
-        {
-            Content = "Reset to defaults",
-            MinWidth = 140
-        };
-        var footer = new Grid { Padding = new Thickness(12, 10, 12, 10), ColumnSpacing = 8 };
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        footer.Children.Add(resetButton);
-        Grid.SetColumn(cancelButton, 2);
-        footer.Children.Add(cancelButton);
-        Grid.SetColumn(saveButton, 3);
-        footer.Children.Add(saveButton);
-
-        settingsRoot = new Grid { MinWidth = 480, MinHeight = 360 };
-        settingsRoot.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        settingsRoot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        settingsRoot.Children.Add(viewport);
-        Grid.SetRow(footer, 1);
-        settingsRoot.Children.Add(footer);
-
-        var settingsWindow = new Window
-        {
-            Title = "Explorer++ Settings",
-            Content = settingsRoot
-        };
+        var saveButton = settingsWindow.SaveButton;
+        var cancelButton = settingsWindow.CancelButton;
+        var applyButton = settingsWindow.ApplyButton;
+        var resetButton = settingsWindow.ResetButton;
+        _sessionSaveTimer.Stop();
         _settingsWindow = settingsWindow;
         settingsWindow.Closed += (_, _) =>
         {
-            if (!settingsSaved)
+            if (!settingsSaved && settingsPreviewApplied)
+                ApplySettingsToWindow(initialSettings);
+            else if (!settingsSaved)
                 ApplyBackgroundMaterial(_settings);
             _settingsWindow = null;
+            ScheduleSessionSave();
         };
         cancelButton.Click += (_, _) => settingsWindow.Close();
+        string? ApplySettingsToWindow(ExplorerSettings settings)
+        {
+            _settings.ItemFontFamily = settings.ItemFontFamily;
+            _settings.ItemFontSize = settings.ItemFontSize;
+            _settings.FileIconSize = settings.FileIconSize;
+            _settings.TabWidth = settings.TabWidth;
+            _settings.ItemFontColor = settings.ItemFontColor;
+            _settings.UseAcrylicBackground = settings.UseAcrylicBackground;
+            _settings.BackgroundTintColor = settings.BackgroundTintColor;
+            _settings.BackgroundTintOpacity = settings.BackgroundTintOpacity;
+            _settings.BackgroundLuminosityOpacity = settings.BackgroundLuminosityOpacity;
+            _settings.BackgroundFallbackColor = settings.BackgroundFallbackColor;
+            _settings.DesktopBackgroundDoubleClickLauncherEnabled =
+                settings.DesktopBackgroundDoubleClickLauncherEnabled;
+
+            _itemFontFamily = settings.ItemFontFamily;
+            ApplyBackgroundMaterial(_settings);
+            ApplyItemTypography(_leftDirectoryEntries.Concat(_rightDirectoryEntries)
+                .Concat(_leftEntries).Concat(_rightEntries));
+            ApplyFileIconSizeToNavigation(_settings.FileIconSize);
+            RenderTabs(true, LeftTabs);
+            RenderTabs(false, RightTabs);
+            return DesktopBackgroundDoubleClickMonitor.ApplySetting(
+                settings.DesktopBackgroundDoubleClickLauncherEnabled);
+        }
+
         resetButton.Click += async (_, _) =>
         {
             var prompt = new ContentDialog
             {
                 Title = "Reset settings",
-                Content = $"Choose whether to reset the { (showingTextCategory ? "Text" : showingBackgroundCategory ? "Background" : "Desktop") } category or all settings.",
-                PrimaryButtonText = $"Reset { (showingTextCategory ? "Text" : showingBackgroundCategory ? "Background" : "Desktop") } category",
+                Content = $"Choose whether to reset the {selectedCategory} category or all settings.",
+                PrimaryButtonText = $"Reset {selectedCategory} category",
                 SecondaryButtonText = "Reset all settings",
                 CloseButtonText = "Cancel",
                 DefaultButton = ContentDialogButton.Close,
@@ -2848,7 +2657,7 @@ public sealed partial class MainWindow : Window
 
             var defaults = new ExplorerSettings();
             var resetAll = result == ContentDialogResult.Secondary;
-            if (resetAll || showingTextCategory)
+            if (resetAll || selectedCategory == "Text")
             {
                 fontFamilyInput.SelectedItem = fontFamilyInput.Items
                     .OfType<ComboBoxItem>()
@@ -2857,38 +2666,46 @@ public sealed partial class MainWindow : Window
                 previewText.FontFamily = new FontFamily(defaults.ItemFontFamily);
                 fontSizeInput.Value = defaults.ItemFontSize;
                 previewText.FontSize = defaults.ItemFontSize;
-                fileIconSizeInput.Value = defaults.FileIconSize;
                 selectedFontColor = ParseFontColor(defaults.ItemFontColor);
-                UpdateColorButtonSwatch(fontColorButton, selectedFontColor);
+                UpdateColorButtonSwatch(fontColorSwatch, selectedFontColor);
                 previewText.Foreground = new SolidColorBrush(selectedFontColor);
             }
-            if (resetAll || showingBackgroundCategory)
+            if (resetAll || selectedCategory == "Background")
             {
                 useAcrylicBackground = defaults.UseAcrylicBackground;
                 acrylicToggle.IsChecked = useAcrylicBackground;
                 selectedBackgroundTint = ParseFontColor(defaults.BackgroundTintColor);
                 selectedFallbackColor = ParseFontColor(defaults.BackgroundFallbackColor);
-                UpdateColorButtonSwatch(backgroundTintButton, selectedBackgroundTint);
-                UpdateColorButtonSwatch(fallbackColorButton, selectedFallbackColor);
+                UpdateColorButtonSwatch(backgroundTintSwatch, selectedBackgroundTint);
+                UpdateColorButtonSwatch(fallbackColorSwatch, selectedFallbackColor);
                 tintOpacitySlider.Value = defaults.BackgroundTintOpacity;
                 luminosityOpacitySlider.Value = defaults.BackgroundLuminosityOpacity;
                 UpdateBackgroundSliderLabels();
                 UpdateBackgroundControls();
                 ApplyBackgroundPreview();
             }
-            if (resetAll || showingDesktopCategory)
+            if (resetAll || selectedCategory == "UI")
+            {
+                tabWidthInput.Value = defaults.TabWidth;
+                fileIconSizeInput.Value = defaults.FileIconSize;
+            }
+            if (resetAll || selectedCategory == "Misc")
                 desktopLaunchToggle.IsChecked = defaults.DesktopBackgroundDoubleClickLauncherEnabled;
         };
-        saveButton.Click += async (_, _) =>
+
+        async Task ApplySettingsAsync(bool save)
         {
             if (fontFamilyInput.SelectedItem is not ComboBoxItem { Tag: string fontFamily } ||
                 !double.IsFinite(fontSizeInput.Value) ||
                 fontSizeInput.Value is < 6 or > 48 ||
                 !double.IsFinite(fileIconSizeInput.Value) ||
-                fileIconSizeInput.Value is < 8 or > 64)
+                fileIconSizeInput.Value is < 8 or > 64 ||
+                !double.IsFinite(tabWidthInput.Value) ||
+                tabWidthInput.Value is < ExplorerSettings.MinimumTabWidth or > ExplorerSettings.MaximumTabWidth)
             {
                 await ShowSettingsMessageAsync(settingsRoot.XamlRoot,
-                    "Invalid settings", "Choose a font size from 6 to 48 pixels and an icon size from 8 to 64 pixels.");
+                    "Invalid settings",
+                    $"Choose a font size from 6 to 48 pixels, an icon size from 8 to 64 pixels, and a tab width from {ExplorerSettings.MinimumTabWidth:0} to {ExplorerSettings.MaximumTabWidth:0} pixels.");
                 return;
             }
 
@@ -2901,6 +2718,7 @@ public sealed partial class MainWindow : Window
                     ItemFontFamily = fontFamily,
                     ItemFontSize = fontSizeInput.Value,
                     FileIconSize = fileIconSizeInput.Value,
+                    TabWidth = tabWidthInput.Value,
                     ItemFontColor = fontColor,
                     Bookmarks = _settings.Bookmarks,
                     RecentLocations = _settings.RecentLocations,
@@ -2913,28 +2731,31 @@ public sealed partial class MainWindow : Window
                     DesktopBackgroundDoubleClickLauncherEnabled = desktopLaunchToggle.IsChecked == true,
                     Session = _settings.Session
                 };
-                ExplorerSettingsService.Save(updatedSettings);
                 _settings = updatedSettings;
-                var monitorError = DesktopBackgroundDoubleClickMonitor.ApplySetting(
-                    updatedSettings.DesktopBackgroundDoubleClickLauncherEnabled);
-                _itemFontFamily = fontFamily;
-                ApplyBackgroundMaterial(_settings);
-                ApplyItemTypography(_leftDirectoryEntries.Concat(_rightDirectoryEntries)
-                    .Concat(_leftEntries).Concat(_rightEntries));
-                ApplyFileIconSizeToNavigation(_settings.FileIconSize);
-                StatusText.Text = monitorError ??
-                    $"File name style set to {fontFamily}, {fontSizeInput.Value:0.#} px.";
+                settingsPreviewApplied = true;
+                var monitorError = ApplySettingsToWindow(updatedSettings);
+                if (save)
+                    ExplorerSettingsService.Save(updatedSettings);
+                StatusText.Text = monitorError ?? (save
+                    ? $"File name style set to {fontFamily}, {fontSizeInput.Value:0.#} px."
+                    : "Settings applied (not saved).");
                 if (monitorError is not null)
                     await ShowSettingsMessageAsync(settingsRoot.XamlRoot, "Desktop launcher", monitorError);
-                settingsSaved = true;
-                settingsWindow.Close();
+                if (save)
+                {
+                    settingsSaved = true;
+                    settingsWindow.Close();
+                }
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
             {
                 await ShowSettingsMessageAsync(settingsRoot.XamlRoot,
-                    "Unable to save settings", exception.Message);
+                    save ? "Unable to save settings" : "Unable to apply settings", exception.Message);
             }
-        };
+        }
+
+        applyButton.Click += async (_, _) => await ApplySettingsAsync(save: false);
+        saveButton.Click += async (_, _) => await ApplySettingsAsync(save: true);
 
         var mainHandle = WindowNative.GetWindowHandle(this);
         var settingsHandle = WindowNative.GetWindowHandle(settingsWindow);
@@ -4435,7 +4256,7 @@ public sealed partial class MainWindow : Window
     {
         return GetTabDestination(LeftTabs, _leftTabs) ?? GetTabDestination(RightTabs, _rightTabs);
 
-        string? GetTabDestination(StackPanel container, IReadOnlyList<string> tabs)
+        string? GetTabDestination(Panel container, IReadOnlyList<string> tabs)
         {
             for (var index = 0; index < tabs.Count && index < container.Children.Count; index++)
             {

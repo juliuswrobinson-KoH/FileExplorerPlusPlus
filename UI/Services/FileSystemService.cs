@@ -8,7 +8,8 @@ public static class FileSystemService
 {
     public static bool IsArchivePath(string path) => path.Contains('|');
     public static bool IsRemotePath(string path) => RemoteFileSystemService.IsRemotePath(path);
-    public static string NormalizeLocation(string path) => RemoteFileSystemService.NormalizeAddress(path);
+    public static string NormalizeLocation(string path) =>
+        PhysicalDriveService.ResolveMappedDrivePath(RemoteFileSystemService.NormalizeAddress(path));
     public static string CombinePath(string path, string name) => RemoteFileSystemService.CombinePath(path, name);
     public static string GetName(string path) => RemoteFileSystemService.GetName(path);
 

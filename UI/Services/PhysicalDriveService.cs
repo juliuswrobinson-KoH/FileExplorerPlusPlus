@@ -130,31 +130,13 @@ public static partial class PhysicalDriveService
         var networkDriveInfo = DriveInfo.GetDrives()
             .Where(drive => drive.DriveType == DriveType.Network)
             .ToDictionary(drive => drive.Name, StringComparer.OrdinalIgnoreCase);
-        var networkDriveTargets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var drive in networkDriveInfo.Keys)
-        {
-            var target = GetNetworkDriveTarget(drive.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            if (!string.IsNullOrWhiteSpace(target))
-                networkDriveTargets[drive] = target;
-        }
-        using (var mappedDrivesKey = Registry.CurrentUser.OpenSubKey("Network", writable: false))
-        {
-            foreach (var driveLetter in mappedDrivesKey?.GetSubKeyNames() ?? [])
-            {
-                if (driveLetter.Length != 1 || !char.IsLetter(driveLetter[0]))
-                    continue;
-                using var mappedDriveKey = mappedDrivesKey!.OpenSubKey(driveLetter, writable: false);
-                var target = mappedDriveKey?.GetValue("RemotePath") as string;
-                var drivePath = driveLetter + @":\";
-                if (!string.IsNullOrWhiteSpace(target))
-                    networkDriveTargets.TryAdd(drivePath, target);
-                else
-                    networkDriveTargets.TryAdd(drivePath, "");
-            }
-        }
+        var mappedNetworkDrives = GetMappedNetworkDrives(networkDriveInfo.Values);
+        var networkDriveTargets = mappedNetworkDrives
+            .Where(mapping => !string.IsNullOrWhiteSpace(mapping.RemotePath))
+            .ToDictionary(mapping => mapping.DrivePath, mapping => mapping.RemotePath!, StringComparer.OrdinalIgnoreCase);
 
         var networkDrivePaths = networkDriveInfo.Keys
-            .Concat(networkDriveTargets.Keys)
+            .Concat(mappedNetworkDrives.Select(mapping => mapping.DrivePath))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
             .ToArray();
@@ -181,6 +163,10 @@ public static partial class PhysicalDriveService
                         if (!string.IsNullOrWhiteSpace(networkDrive.VolumeLabel))
                             name += $" — {networkDrive.VolumeLabel}";
                         details = $"{(string.IsNullOrWhiteSpace(target) ? "Network drive" : target)} • {networkDrive.DriveFormat} • {FileSystemService.FormatSize(networkDrive.TotalSize)}";
+                    }
+                    else if (!string.IsNullOrWhiteSpace(target) && Directory.Exists(target))
+                    {
+                        details = $"{target} • Connected";
                     }
                     else
                     {
@@ -213,6 +199,68 @@ public static partial class PhysicalDriveService
         return drives.Values.OrderBy(drive => drive.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
+    public static IReadOnlyList<NetworkDriveMapping> GetMappedNetworkDrives() =>
+        GetMappedNetworkDrives(DriveInfo.GetDrives().Where(drive => drive.DriveType == DriveType.Network));
+
+    public static string ResolveMappedDrivePath(string path)
+    {
+        var root = Path.GetPathRoot(path);
+        if (root is not { Length: 3 } ||
+            !char.IsLetter(root[0]) ||
+            !root.EndsWith(@":\", StringComparison.Ordinal))
+            return path;
+
+        var sessionDrive = DriveInfo.GetDrives().FirstOrDefault(drive =>
+            string.Equals(drive.Name, root, StringComparison.OrdinalIgnoreCase));
+        if (sessionDrive is not null && sessionDrive.DriveType != DriveType.Network)
+            return path;
+
+        var mapping = GetMappedNetworkDrives().FirstOrDefault(drive =>
+            string.Equals(drive.DrivePath, root, StringComparison.OrdinalIgnoreCase));
+        if (mapping is null ||
+            mapping.IsAvailableInCurrentSession ||
+            string.IsNullOrWhiteSpace(mapping.RemotePath))
+            return path;
+
+        var relativePath = path[root.Length..].TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return relativePath.Length == 0 ? mapping.RemotePath : Path.Combine(mapping.RemotePath, relativePath);
+    }
+
+    private static IReadOnlyList<NetworkDriveMapping> GetMappedNetworkDrives(IEnumerable<DriveInfo> sessionDrives)
+    {
+        var targets = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var availableDrivePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var drive in sessionDrives)
+        {
+            availableDrivePaths.Add(drive.Name);
+            targets[drive.Name] = GetNetworkDriveTarget(
+                drive.Name.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        }
+
+        using (var mappedDrivesKey = Registry.CurrentUser.OpenSubKey("Network", writable: false))
+        {
+            foreach (var driveLetter in mappedDrivesKey?.GetSubKeyNames() ?? [])
+            {
+                if (driveLetter.Length != 1 || !char.IsLetter(driveLetter[0]))
+                    continue;
+
+                using var mappedDriveKey = mappedDrivesKey!.OpenSubKey(driveLetter, writable: false);
+                var target = mappedDriveKey?.GetValue("RemotePath") as string;
+                var drivePath = driveLetter + @":\";
+                if (!targets.TryGetValue(drivePath, out var currentTarget) || string.IsNullOrWhiteSpace(currentTarget))
+                    targets[drivePath] = target;
+            }
+        }
+
+        return targets
+            .Select(mapping => new NetworkDriveMapping(
+                mapping.Key,
+                mapping.Value,
+                availableDrivePaths.Contains(mapping.Key)))
+            .OrderBy(mapping => mapping.DrivePath, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
     private static string? GetNetworkDriveTarget(string driveName)
     {
         var bufferLength = 512;
@@ -229,3 +277,8 @@ public static partial class PhysicalDriveService
     [DllImport("mpr.dll", CharSet = CharSet.Unicode)]
     private static extern int WNetGetConnection(string localName, StringBuilder remoteName, ref int length);
 }
+
+public sealed record NetworkDriveMapping(
+    string DrivePath,
+    string? RemotePath,
+    bool IsAvailableInCurrentSession);

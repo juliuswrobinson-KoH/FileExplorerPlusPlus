@@ -1,0 +1,331 @@
+<Window
+    x:Class="UI.SettingsWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Explorer++ Settings">
+    <Grid x:Name="settingsRoot" MinWidth="480" MinHeight="360">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <ScrollViewer
+            HorizontalScrollBarVisibility="Disabled"
+            VerticalScrollBarVisibility="Auto"
+            HorizontalScrollMode="Disabled"
+            VerticalScrollMode="Auto"
+            ZoomMode="Disabled">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TreeView
+                    x:Name="categories"
+                    Width="140"
+                    SelectionMode="Single"/>
+                <Grid x:Name="pageHost" Grid.Column="1">
+                    <StackPanel
+                        x:Name="textPage"
+                        Spacing="12"
+                        Padding="18,8,16,12"
+                        HorizontalAlignment="Stretch">
+                        <TextBlock
+                            Text="Text"
+                            FontSize="20"
+                            FontWeight="SemiBold"/>
+                        <TextBlock
+                            Text="Customize how file and folder names look in both panes."
+                            TextWrapping="Wrap"
+                            Opacity="0.75"/>
+                        <StackPanel x:Name="textOptionsHost" Spacing="10">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="2*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <ComboBox
+                                    x:Name="fontFamilyInput"
+                                    Header="Font face"
+                                    HorizontalAlignment="Stretch"
+                                    MaxDropDownHeight="360"/>
+                                <NumberBox
+                                    x:Name="fontSizeInput"
+                                    Grid.Column="1"
+                                    Header="Font size"
+                                    Minimum="6"
+                                    Maximum="48"
+                                    SmallChange="1"
+                                    LargeChange="2"
+                                    SpinButtonPlacementMode="Inline"
+                                    Width="150"/>
+                                <StackPanel
+                                    Grid.Column="2"
+                                    Spacing="4"
+                                    VerticalAlignment="Bottom">
+                                    <TextBlock Text="Font color"/>
+                                    <Button
+                                        x:Name="fontColorButton"
+                                        HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Stretch">
+                                        <Button.Content>
+                                            <Grid ColumnSpacing="8" MinHeight="28">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Border
+                                                    x:Name="fontColorSwatch"
+                                                    MinHeight="28"
+                                                    BorderBrush="#FF78808C"
+                                                    BorderThickness="1"
+                                                    CornerRadius="3"
+                                                    HorizontalAlignment="Stretch"
+                                                    VerticalAlignment="Stretch"/>
+                                                <TextBlock
+                                                    Grid.Column="1"
+                                                    Text="Choose color"
+                                                    VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </Button.Content>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock
+                                Text="Preview"
+                                FontWeight="SemiBold"
+                                Margin="0,4,0,0"/>
+                            <Grid MinHeight="132">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="2*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border
+                                    x:Name="preview"
+                                    Grid.Column="1"
+                                    Padding="20"
+                                    MinHeight="104"
+                                    Background="#FF1F232A"
+                                    BorderBrush="#FF4C5664"
+                                    BorderThickness="1"
+                                    CornerRadius="4"
+                                    HorizontalAlignment="Stretch"
+                                    VerticalAlignment="Center">
+                                    <TextBlock
+                                        x:Name="previewText"
+                                        Text="Aa Bb Cc 0123 4567 89 !@#$%^&amp;*()_+-=[]{}"
+                                        TextWrapping="Wrap"
+                                        TextAlignment="Center"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"/>
+                                </Border>
+                            </Grid>
+                            <TextBlock
+                                x:Name="fontCatalogNote"
+                                TextWrapping="Wrap"
+                                Opacity="0.75"/>
+                        </StackPanel>
+                    </StackPanel>
+                    <StackPanel
+                        x:Name="backgroundPage"
+                        Spacing="12"
+                        Padding="18,8,16,12"
+                        HorizontalAlignment="Stretch"
+                        Visibility="Collapsed">
+                        <TextBlock
+                            Text="Background"
+                            FontSize="20"
+                            FontWeight="SemiBold"/>
+                        <TextBlock
+                            Text="Customize the main window material. Changes preview live; use Apply to activate settings without saving, or Save to persist them."
+                            TextWrapping="Wrap"
+                            Opacity="0.75"/>
+                        <StackPanel x:Name="backgroundOptionsHost" Spacing="12">
+                            <CheckBox
+                                x:Name="acrylicToggle"
+                                Content="Use Windows acrylic material"/>
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Acrylic tint color"/>
+                                    <Button
+                                        x:Name="backgroundTintButton"
+                                        HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Stretch">
+                                        <Button.Content>
+                                            <Grid ColumnSpacing="8" MinHeight="28">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Border
+                                                    x:Name="backgroundTintSwatch"
+                                                    MinHeight="28"
+                                                    BorderBrush="#FF78808C"
+                                                    BorderThickness="1"
+                                                    CornerRadius="3"
+                                                    HorizontalAlignment="Stretch"
+                                                    VerticalAlignment="Stretch"/>
+                                                <TextBlock
+                                                    Grid.Column="1"
+                                                    Text="Choose color"
+                                                    VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </Button.Content>
+                                    </Button>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Spacing="4">
+                                    <TextBlock Text="Fallback background color"/>
+                                    <Button
+                                        x:Name="fallbackColorButton"
+                                        HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Stretch">
+                                        <Button.Content>
+                                            <Grid ColumnSpacing="8" MinHeight="28">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Border
+                                                    x:Name="fallbackColorSwatch"
+                                                    MinHeight="28"
+                                                    BorderBrush="#FF78808C"
+                                                    BorderThickness="1"
+                                                    CornerRadius="3"
+                                                    HorizontalAlignment="Stretch"
+                                                    VerticalAlignment="Stretch"/>
+                                                <TextBlock
+                                                    Grid.Column="1"
+                                                    Text="Choose color"
+                                                    VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </Button.Content>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="4">
+                                    <TextBlock x:Name="tintOpacityLabel"/>
+                                    <Slider
+                                        x:Name="tintOpacitySlider"
+                                        Minimum="0"
+                                        Maximum="1"
+                                        StepFrequency="0.05"
+                                        HorizontalAlignment="Stretch"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Spacing="4">
+                                    <TextBlock x:Name="luminosityOpacityLabel"/>
+                                    <Slider
+                                        x:Name="luminosityOpacitySlider"
+                                        Minimum="0"
+                                        Maximum="1"
+                                        StepFrequency="0.05"
+                                        HorizontalAlignment="Stretch"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock
+                                x:Name="acrylicSupportNote"
+                                TextWrapping="Wrap"
+                                Opacity="0.75"/>
+                        </StackPanel>
+                    </StackPanel>
+                    <StackPanel
+                        x:Name="uiPage"
+                        Spacing="12"
+                        Padding="18,8,16,12"
+                        HorizontalAlignment="Stretch"
+                        Visibility="Collapsed">
+                        <TextBlock
+                            Text="UI"
+                            FontSize="20"
+                            FontWeight="SemiBold"/>
+                        <TextBlock
+                            Text="Adjust folder tab width and file/folder icon size in both panes."
+                            TextWrapping="Wrap"
+                            Opacity="0.75"/>
+                        <StackPanel x:Name="uiOptionsHost" Spacing="12">
+                            <NumberBox
+                                x:Name="tabWidthInput"
+                                Header="Maximum folder tab width"
+                                Minimum="50"
+                                Maximum="400"
+                                SmallChange="10"
+                                LargeChange="25"
+                                SpinButtonPlacementMode="Inline"
+                                Width="190"/>
+                            <NumberBox
+                                x:Name="fileIconSizeInput"
+                                Header="File and folder icon size"
+                                Minimum="8"
+                                Maximum="64"
+                                SmallChange="1"
+                                LargeChange="4"
+                                SpinButtonPlacementMode="Inline"
+                                Width="190"/>
+                        </StackPanel>
+                    </StackPanel>
+                    <StackPanel
+                        x:Name="miscPage"
+                        Spacing="12"
+                        Padding="18,8,16,12"
+                        HorizontalAlignment="Stretch"
+                        Visibility="Collapsed">
+                        <TextBlock
+                            Text="Misc"
+                            FontSize="20"
+                            FontWeight="SemiBold"/>
+                        <TextBlock
+                            Text="Monitor double-clicks on empty desktop space and start ExplorerPlusPlus. When enabled, the monitor starts automatically when you sign in."
+                            TextWrapping="Wrap"
+                            Opacity="0.75"/>
+                        <StackPanel x:Name="miscOptionsHost">
+                            <CheckBox
+                                x:Name="desktopLaunchToggle"
+                                Content="Launch ExplorerPlusPlus when the empty desktop background is double-clicked"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </ScrollViewer>
+        <Grid
+            Grid.Row="1"
+            Padding="12,10,12,10"
+            ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Button
+                x:Name="resetButton"
+                Content="Reset to defaults"
+                MinWidth="140"
+                HorizontalAlignment="Left"/>
+            <Button
+                x:Name="cancelButton"
+                Grid.Column="2"
+                Content="Cancel"
+                MinWidth="100"/>
+            <Button
+                x:Name="applyButton"
+                Grid.Column="3"
+                Content="Apply"
+                MinWidth="100"/>
+            <Button
+                x:Name="saveButton"
+                Grid.Column="4"
+                Content="Save"
+                MinWidth="100"/>
+        </Grid>
+    </Grid>
+</Window>

@@ -4,9 +4,14 @@ namespace UI.Services;
 
 public sealed class ExplorerSettings
 {
+    public const double DefaultTabWidth = 150;
+    public const double MinimumTabWidth = 50;
+    public const double MaximumTabWidth = 400;
+
     public string ItemFontFamily { get; set; } = "Segoe UI";
     public double ItemFontSize { get; set; } = 11;
     public double FileIconSize { get; set; } = 16;
+    public double TabWidth { get; set; } = DefaultTabWidth;
     public string ItemFontColor { get; set; } = "#FFE8EDF4";
     public bool UseAcrylicBackground { get; set; } = true;
     public string BackgroundTintColor { get; set; } = "#FF191D23";
@@ -106,6 +111,12 @@ public static class ExplorerSettingsService
             {
                 settings.FileIconSize = 16;
                 error = "The saved file icon size was invalid; using 16 pixels.";
+            }
+            if (!double.IsFinite(settings.TabWidth) ||
+                settings.TabWidth is < ExplorerSettings.MinimumTabWidth or > ExplorerSettings.MaximumTabWidth)
+            {
+                settings.TabWidth = ExplorerSettings.DefaultTabWidth;
+                error = "The saved tab width was invalid; using 150 pixels.";
             }
             if (!IsValidColor(settings.ItemFontColor))
             {
